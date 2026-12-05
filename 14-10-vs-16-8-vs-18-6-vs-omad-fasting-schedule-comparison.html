@@ -2188,7 +2188,7 @@
             if (el.children.length > 0) return;
             var raw = (el.textContent || '').trim();
             // Match leading Bengali or English integer (skip ratios like ১৬:৮ or ranges like ৮–৫টা)
-            var m = raw.match(/^([০-৯0-9]{1,4})(+|%|টি|s+বছর|s+দিন)?(.*)$/);
+            var m = raw.match(/^([০-৯0-9]{1,4})(\+|%|টি|\s+বছর|\s+দিন)?(.*)$/);
             if (!m) return;
             var numStr = m[1];
             var suffix1 = m[2] || '';
