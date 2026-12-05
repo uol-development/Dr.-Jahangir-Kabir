@@ -5,12 +5,11 @@
  * GET /api/geo-ads.php  ->  {"ads":true|false}
  *
  * Answers whether the requesting visitor may be shown ads. Visitors whose IP
- * address is located in Dhaka (city or division) get {"ads":false}, and so does
- * anyone whose location cannot be determined.
+ * address is located in Bangladesh get {"ads":false}, and so does anyone whose
+ * country cannot be determined.
  *
- * Location source, in order:
- *   1. Cloudflare visitor location headers (cf-ipcity / cf-region), when the
- *      "Add visitor location headers" Managed Transform is enabled.
+ * Country source, in order:
+ *   1. Cloudflare's CF-IPCountry header (the site is behind Cloudflare).
  *   2. A lookup at ipwho.is, cached per IP in cms-data/geo-cache/.
  *
  * Called by assets/js/ads-geo.js.
@@ -23,7 +22,9 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 header('X-Robots-Tag: noindex');
 
-// Visitors whose city or region name contains this word get no ads.
+// Visitors located in this country (ISO code) get no ads.
+const JKAG_BLOCK_COUNTRY = 'BD';
+// Extra safety net: a city or region name containing this word also gets no ads.
 const JKAG_BLOCK_WORD = 'dhaka';
 // How long a visitor's result is remembered, in hours.
 const JKAG_CACHE_HOURS = 168;
@@ -43,15 +44,19 @@ function jkag_public_ip(string $candidate): string
     return $ok === false ? '' : $candidate;
 }
 
-function jkag_blocked(string $place): bool
+function jkag_blocked(string $country, string $city, string $region): bool
 {
-    return stripos($place, JKAG_BLOCK_WORD) !== false;
+    if (strtoupper($country) === JKAG_BLOCK_COUNTRY) {
+        return true;
+    }
+    return stripos($city . ' | ' . $region, JKAG_BLOCK_WORD) !== false;
 }
 
 /**
- * Look up "city | region" for an IP address. Returns null when unknown.
+ * Look up country, city and region for an IP address.
+ * Returns null when the country is unknown.
  */
-function jkag_lookup(string $ip): ?string
+function jkag_lookup(string $ip): ?array
 {
     $url  = 'https://ipwho.is/' . rawurlencode($ip) . '?fields=success,country_code,region,city';
     $body = null;
@@ -85,12 +90,15 @@ function jkag_lookup(string $ip): ?string
     if (!is_array($data) || empty($data['success'])) {
         return null;
     }
-    $city   = isset($data['city']) ? (string) $data['city'] : '';
-    $region = isset($data['region']) ? (string) $data['region'] : '';
-    if ($city === '' && $region === '') {
+    $country = isset($data['country_code']) ? trim((string) $data['country_code']) : '';
+    if (!preg_match('/^[A-Za-z]{2}$/', $country)) {
         return null;
     }
-    return $city . ' | ' . $region;
+    return [
+        'country' => $country,
+        'city'    => isset($data['city']) ? (string) $data['city'] : '',
+        'region'  => isset($data['region']) ? (string) $data['region'] : '',
+    ];
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
@@ -107,16 +115,18 @@ if ($ip === '') {
     jkag_out(false);
 }
 
-// 1. Cloudflare location headers, when enabled.
-$cfCity   = trim((string) ($_SERVER['HTTP_CF_IPCITY'] ?? ''));
-$cfRegion = trim((string) ($_SERVER['HTTP_CF_REGION'] ?? ''));
-if ($cfCity !== '' || $cfRegion !== '') {
-    jkag_out(!jkag_blocked($cfCity . ' | ' . $cfRegion));
+// 1. Cloudflare's own country for this visitor. Any sign of Bangladesh or
+//    Dhaka in the Cloudflare headers means no ads, with no further lookup.
+$cfCountry = strtoupper(trim((string) ($_SERVER['HTTP_CF_IPCOUNTRY'] ?? '')));
+$cfCity    = trim((string) ($_SERVER['HTTP_CF_IPCITY'] ?? ''));
+$cfRegion  = trim((string) ($_SERVER['HTTP_CF_REGION'] ?? ''));
+if (jkag_blocked($cfCountry, $cfCity, $cfRegion)) {
+    jkag_out(false);
 }
 
 // 2. Cached answer for this address.
 $cacheDir  = dirname(__DIR__) . '/cms-data/geo-cache';
-$cacheFile = $cacheDir . '/' . hash('sha256', $ip) . '.txt';
+$cacheFile = $cacheDir . '/c2_' . hash('sha256', $ip) . '.txt';
 $canCache  = is_dir($cacheDir) || @mkdir($cacheDir, 0755, true);
 
 if ($canCache && is_file($cacheFile)) {
@@ -130,7 +140,8 @@ if ($canCache && is_file($cacheFile)) {
     }
 }
 
-// 3. Fresh lookup.
+// 3. Lookup of the address itself. Ads are allowed only when this lookup
+//    also places the visitor outside Bangladesh.
 $place = jkag_lookup($ip);
 if ($place === null) {
     if ($canCache) {
@@ -139,7 +150,7 @@ if ($place === null) {
     jkag_out(false);
 }
 
-$ads = !jkag_blocked($place);
+$ads = !jkag_blocked($place['country'], $place['city'], $place['region']);
 if ($canCache) {
     @file_put_contents($cacheFile, $ads ? 'show' : 'hide', LOCK_EX);
 

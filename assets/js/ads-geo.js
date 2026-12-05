@@ -2,7 +2,7 @@
  * Google AdSense loader with a location check.
  *
  * Asks /api/geo-ads.php whether this visitor may see ads, and only then adds
- * the AdSense script. Visitors located in Dhaka never load it.
+ * the AdSense script. Visitors located in Bangladesh never load it.
  * The answer is remembered for the browser session.
  */
 (function () {
@@ -10,7 +10,7 @@
 
   var CLIENT = 'ca-pub-5583761392566128';
   var ENDPOINT = '/api/geo-ads.php';
-  var KEY = 'jkag_v1';
+  var KEY = 'jkag_v2';
 
   if (window.location.protocol === 'file:') return;
   if (window.location.search.indexOf('cms_visual_editor=1') !== -1) return;
